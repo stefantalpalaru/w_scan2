@@ -1177,7 +1177,7 @@ void
 parse_T2_delivery_system_descriptor(unsigned char const *buf, struct transponder *t, fe_spectral_inversion_t inversion)
 {
     unsigned char *bp;
-    __u8 descriptor_length;
+    int descriptor_length;
     __u8 subcell_info_loop_length = 0;
     __u32 center_frequency = 0;
     struct cell *p;
@@ -1206,7 +1206,7 @@ parse_T2_delivery_system_descriptor(unsigned char const *buf, struct transponder
     t->system_id = get_u16(buf + 4); // T2_system_id                 16 uimsbf; uniquely identifies the T2 system within the
                                      // network, two T2 systems with same T2_system_id && network_id ire identical, except that
                                      // cell_id may differ..
-    if ((t->extended_info = (descriptor_length > 4))) { // has extension
+    if ((t->extended_info = (descriptor_length > 5))) { // has extension
         switch (buf[6] >> 6) { // SISO/MISO 2 bslbf (Multiple-Input Single-Output)
         case 0:
             t->SISO_MISO = 0;
@@ -1295,7 +1295,7 @@ parse_T2_delivery_system_descriptor(unsigned char const *buf, struct transponder
 
         ClearList(t->cells);
 
-        while (descriptor_length > 0) { // for (i=0;i<N,i++) {
+        while (descriptor_length >= 3) { // for (i=0;i<N,i++) {
             struct cell *cell = (struct cell *)calloc(1, sizeof(struct cell));
             cell->cell_id = get_u16(bp);
             bp += 2;
@@ -1304,15 +1304,16 @@ parse_T2_delivery_system_descriptor(unsigned char const *buf, struct transponder
                 int frequency_loop_length = *bp++;
                 descriptor_length--; //          frequency_loop_length 8 uimsbf // 2 to 6 center freqs belonging to TFS
                                      //          arrangement
-                while (frequency_loop_length > 0) { //          for (j=0;j<N;j++){
+                while ((frequency_loop_length > 0) && (descriptor_length >= 4)) { //          for (j=0;j<N;j++){
                     center_frequency = 10 * get_u32(bp);
                     bp += 4;
                     descriptor_length -= 4; //              centre_frequency 32 uimsbf
                     frequency_loop_length -= 4;
-                    cell->center_frequencies[cell->num_center_frequencies++] = center_frequency;
+                    if (cell->num_center_frequencies < 6)
+                        cell->center_frequencies[cell->num_center_frequencies++] = center_frequency;
                 } // frequency_loop                                                                    //              }
             } // end tfs flag                                                                         //          }
-            else { //      else { // no tfs_flag, just one center freq. the usual case.
+            else if (descriptor_length >= 5) { //      else { // no tfs_flag, just one center freq. the usual case.
                 center_frequency = 10 * get_u32(bp);
                 bp += 4;
                 descriptor_length -= 4; //         centre_frequency 32 uimsbf
@@ -1320,10 +1321,14 @@ parse_T2_delivery_system_descriptor(unsigned char const *buf, struct transponder
                     center_frequency = 0;
                 cell->center_frequencies[cell->num_center_frequencies++] = center_frequency; //
             } //         }
+            if (descriptor_length < 1) { // no room left for subcell_info_loop_length
+                free(cell);
+                break;
+            }
             subcell_info_loop_length = *bp++;
             descriptor_length--; //      subcell_info_loop_length 8 uimsbf
 
-            while (subcell_info_loop_length > 0) { //      for (k=0;k<N;k++){
+            while ((subcell_info_loop_length > 0) && (descriptor_length >= 5)) { //      for (k=0;k<N;k++){
                 if (cell->num_transposers > 15)
                     break; //
                 cell->transposers[cell->num_transposers].cell_id_extension = *bp++; //         cell_id_extension 8 uimsbf
